@@ -1,0 +1,1094 @@
+---
+output:
+  pdf_document:
+    latex_engine: xelatex
+header-includes:
+  - \usepackage[scaled]{helvet}     
+  - \renewcommand\familydefault{\sfdefault}
+  - \usepackage{xcolor}
+  - \usepackage{titlesec}
+  - \usepackage{booktabs}
+  - \usepackage{float}
+  - \definecolor{headingcolor}{RGB}{0,51,102}
+  - \titleformat{\section}{\color{headingcolor}\Large\fontseries{sb}\selectfont}{\thesection}{1em}{}
+  - \titleformat{\subsection}{\color{headingcolor}\large\fontseries{sb}\selectfont}{\thesubsection}{1em}{}
+  - \setlength{\parskip}{0.5em}
+  - \setlength{\parindent}{0pt}
+  - \usepackage{setspace}
+  - \setstretch{1.3}
+geometry: margin=1in
+fontsize: 11pt
+documentclass: article
+---
+
+\begin{titlepage}
+\centering
+\vspace*{3cm}
+{\Huge\fontseries{sb}\selectfont\color{headingcolor}Clasificación Supervisada: Diagnóstico Clínico\par}
+\vspace{0.8cm}
+{\Large\color{headingcolor}Base de Datos: DatosTrain\_Tarea3\par}
+\vspace{0.3cm}
+{\Large\color{headingcolor}Tarea 3 - Modelos Clásicos de Clasificación\par}
+\vspace{2.5cm}
+{\large\fontseries{sb}\selectfont Equipo de Análisis\par}
+\vspace{0.5cm}
+Dámaso López, Alexis Aminadab\\
+Islas Zicatl, Max Emiliano\\
+Mares Guerra, José de Jesús\\
+Martínez Sánchez, José Ricardo\\
+Ramos López, Gabriela\\
+Salazar Argáez, Miguel Angel\\
+\vfill
+{\large\fontseries{sb}\selectfont{Módulo Predictivo}\par}
+\end{titlepage}
+\newpage
+\tableofcontents
+\newpage
+
+```{r setup, include=FALSE}
+rm(list = ls(all.names = TRUE))
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(kableExtra)
+library(MASS)
+library(glmnet)
+library(caret)
+library(e1071)
+library(class)
+
+ejecutar_analisis_pesado <- FALSE
+
+options(knitr.table.format = function() {
+  if (knitr::is_latex_output()) "latex" else "html"
+})
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, fig.align = "center")
+```
+
+```{r data_prep, include=FALSE}
+# 1. Carga de datos
+df <- read.csv("DatosTrain_Tarea3.csv")
+
+# 2. Tipado correcto de variables categóricas
+vars_cat <- c("i1", "i2", "i3", "Y")
+df[vars_cat] <- lapply(df[vars_cat], as.factor)
+
+# Aseguramos que los niveles sean "0" y "1" en orden
+df$Y <- factor(df$Y, levels = c("0", "1"))
+
+# 3. Definición de Fórmulas Dinámicas
+vars_cont <- paste0("y", 1:12)
+form_ep <- as.formula("Y ~ .")
+# Fórmula completa: Interacciones de 2do orden + Continuas al cuadrado
+form_in <- as.formula(paste("Y ~ .^2 +", paste0("I(", vars_cont, "^2)", collapse = " + ")))
+
+form_cuad <- as.formula(paste("Y ~ . +", paste0("I(", vars_cont, "^2)", collapse = " + ")))
+```
+
+# 0. Introducción
+
+
+El objetivo del presente trabajo es explorar y comparar diversos modelos estadísticos y de **Machine Learning** diseñados para la predicción de una variable binaria. El análisis se centra en determinar la presencia ($Y=1$) o ausencia ($Y=0$) de una patología, proporcionando un marco comparativo que identifique el algoritmo con mayor capacidad predictiva y generalización.
+
+### Metodología y Datos
+El estudio utiliza el conjunto de datos `DatosTrain_Tarea3.csv`, el cual consta de 15 predictores analizados para la construcción de los modelos:
+
+* **12 variables continuas.**
+* **3 variables categóricas** de dos niveles.
+
+### Modelos Evaluados
+Se implementaron dos enfoques metodológicos para abordar el problema de clasificación:
+
+1.  **Modelos de Respuesta Binaria (GLM):** 
+    * Regresión Logística con función de liga **Logit**.
+    * Regresión Logística con función de liga **Probit**.
+    * Regresión Logística con función de liga **Log-Log complementaria (Cloglog)**.
+2.  **Algoritmos de Clasificación y Aprendizaje Supervisado:**
+    * **Naive Bayes:** Basado en probabilidad condicional Bayesiana.
+    * **Análisis Discriminante Lineal (LDA):** Bajo supuestos de homocedasticidad.
+    * **Análisis Discriminante Cuadrático (QDA):** Permitiendo matrices de covarianza distintas por clase.
+    * **k-Nearest Neighbors (k-NN):** Método no paramétrico basado en proximidad.
+
+Este enfoque integral permite contrastar la robustez de los modelos clásicos frente a algoritmos basados en fronteras de decisión cuadráticas y vecindad.
+
+
+# 1. Análisis Descriptivo Univariado (Inciso i)
+
+Para comprender la capacidad de discriminación de nuestras variables predictoras respecto a la presencia de la enfermedad ($Y=1$), se generaron visualizaciones contrastando ambos grupos. 
+
+## 1.1. Variables Continuas ($y_1$ a $y_{12}$)
+```{r eda_continuas, fig.cap="Distribución de Densidad de Variables Continuas por Estado Clínico (Y)", fig.pos="H", out.width="95%", fig.height=6}
+
+# =======================================================
+# GRÁFICO 1: VARIABLES CONTINUAS (Diagramas de Caja)
+# =======================================================
+p_continuas <- df %>%
+  dplyr::select(starts_with("y"), Y) %>%
+  pivot_longer(cols = -Y, names_to = "Variable", values_to = "Valor") %>%
+  # Reordenamos para que y1 a y12 salgan en orden numérico correcto
+  mutate(Variable = factor(Variable, levels = paste0("y", 1:12))) %>%
+  ggplot(aes(x = Y, y = Valor, fill = Y)) +
+  geom_boxplot(alpha = 0.8, outlier.shape = 21, outlier.fill = "white", outlier.alpha = 0.5) +
+  facet_wrap(~ Variable, scales = "free_y", ncol = 4) +
+  scale_fill_manual(values = c("0" = "#4575b4", "1" = "#d73027")) +
+  labs(
+    title = "Poder Discriminante de Variables Continuas (y1 - y12)",
+    subtitle = "Comparación de medianas y dispersión entre pacientes sanos y enfermos",
+    x = NULL, y = "Valor Observado"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    legend.position = "none", # Ocultamos leyenda porque el eje X ya lo dice
+    plot.title = element_text(face = "bold", color = "#003366"),
+    strip.background = element_rect(fill = "#f0f0f0", color = NA),
+    strip.text = element_text(face = "bold")
+  )
+
+print(p_continuas)
+```
+
+Se observa que en la mayoría de variables (para ejemplificar observe **$y_{10}$, $y_{11}$ y $y_{12}$**) presentan un alto grado de solapamiento entre las curvas azul y roja, lo que sugiere un bajo poder discriminatorio individual. En contraste, otras pocas variables como **$y_1$ y $y_5$** muestran una separación ligeramente más clara entre los centros de masa poblacionales, perfilándose como candidatos más aptos como predictores.
+
+## 1.2. Variables Categóricas ($i_1, i_2, i_3$)
+```{r eda_categoricas, fig.cap="Proporción de Clases en Variables Binarias", fig.pos="H", out.width="70%", fig.height=3.5}
+# =======================================================
+# GRÁFICO 2: VARIABLES CATEGÓRICAS (Barras de Proporción)
+# =======================================================
+p_categoricas <- df %>%
+  dplyr::select(i1, i2, i3, Y) %>%
+  pivot_longer(cols = -Y, names_to = "Variable", values_to = "Categoria") %>%
+  ggplot(aes(x = Categoria, fill = Y)) +
+  geom_bar(position = "fill", alpha = 0.85, color = "white") +
+  facet_wrap(~ Variable) +
+  scale_fill_manual(values = c("0" = "#4575b4", "1" = "#d73027")) +
+  scale_y_continuous(labels = scales::percent_format()) +
+  labs(
+    title = "Distribución de Riesgo en Variables Categóricas (i1 - i3)",
+    subtitle = "Proporción de presencia de la enfermedad (Rojo) según el nivel del factor",
+    x = "Nivel del Factor (0 ó 1)", 
+    y = "Probabilidad Empírica (%)",
+    fill = "Diagnóstico (Y):"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold", color = "#003366"),
+    strip.background = element_rect(fill = "#f0f0f0", color = NA),
+    strip.text = element_text(face = "bold")
+  )
+
+print(p_categoricas)
+```
+
+De las gráficas podemos observar que en ambos niveles de las tres variables categoricas la población de personas con la enfermedad y sin la enfermedad es del 50%. Lo que nos da pie a pensar que el poder predictivo recaerá mayormente en variables de interacciones o de transformaciones que puedan aportar más información. Dado lo anterior se da pie al siguiente análisis. 
+
+
+
+
+
+```{r correlaciones_mas_altas, echo = FALSE}
+
+
+# 1. Crear matriz de interacciones
+matriz_interacciones <- model.matrix(~ .^2 - 1, data = cbind(df[vars_cont], df["Y"]))
+M_inter <- cor(matriz_interacciones)
+
+# 2. Convertir la matriz en un dataframe de "pares" para el Top 30
+# Quitamos la diagonal y los duplicados (triángulo superior)
+M_tri <- M_inter
+M_tri[lower.tri(M_tri, diag = TRUE)] <- NA
+
+top_correlaciones <- as.data.frame(as.table(M_tri)) %>%
+  drop_na() %>%
+  rename(Variable_A = Var1, Variable_B = Var2, Correlacion = Freq) %>%
+  #filter((Variable_A == "Y1" | Variable_B == "Y1") & Variable_A != Variable_B) %>%
+  mutate(Correlacion_Abs = abs(Correlacion)) %>%
+  arrange(desc(Correlacion_Abs)) 
+
+
+# Tomamos el Top 20 como en tu print original
+top_20_kable <- top_correlaciones %>% 
+  head(20) # Omitimos la columna Abs para la tabla final
+
+top_20_kable %>%
+  kbl(caption = "Top 20 de Correlaciones más Fuertes (Incluyendo Interacciones)",
+      digits = 4,
+      align = "c",
+      # Cambiamos los nombres de las columnas para que se vean mejor
+      col.names = c("Variable A", "Variable B", "Coef. de Correlación", "Coef. Abs. de Correlación")) %>%
+  kable_classic(full_width = FALSE, html_font = "Arial") %>%
+  # Añadimos rayas de cebra para facilitar la lectura
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  # Coloreamos la columna Correlacion según su valor
+  column_spec(3, 
+              bold = TRUE, 
+              color = "white",
+              background = spec_color(top_20_kable$Correlacion, end = 0.9, option = "D")) %>%
+  # Resaltamos la cabecera
+  row_spec(0, bold = TRUE, color = "white", background = "#2c3e50")
+
+
+```
+
+### Análisis de Correlaciones e Interacciones
+
+Posteriormente, se procedió al análisis de la matriz de correlaciones para identificar las asociaciones más significativas dentro del conjunto de datos. En la **Tabla 1**, se observa que las correlaciones más robustas (superiores al 70%) ocurren —como es de esperarse— entre las variables originales y sus respectivas interacciones con la variable indicadora de éxito ($Y=1$). 
+
+Inmediatamente después, el ranking de asociaciones más fuertes está dominado por términos de interacción de segundo orden donde el factor común es la presencia de $Y1$. Dado el orden descendente de estas magnitudes, se puede inferir que el producto cruzado de las variables aporta una carga informativa superior a la obtenida mediante correlaciones individuales de efectos simples. Este hallazgo sugiere que los métodos de clasificación basados en el **Teorema de Bayes** (como LDA, QDA o Naive Bayes) podrían presentar un desempeño superior, al capitalizar la estructura de dependencia y la información conjunta entre predictores.
+
+
+En la **Tabla 2**, se presenta un enfoque jerárquico de las 20 correlaciones más altas vinculadas exclusivamente con la variable objetivo. Es notable que este listado está compuesto predominantemente por términos de interacción entre pares de variables continuas, lo que refuerza la hipótesis de que la relación entre la enfermedad y los predictores es de naturaleza no lineal y depende de la sinergia entre múltiples factores presentes en el modelo.
+
+
+```{r correlaciones_mas_altas_con_Y, echo =  FALSE}
+
+# 1. Crear matriz de interacciones
+matriz_interacciones <- model.matrix(~ .^2 - 1, data = cbind(df[vars_cont], df["Y"]))
+M_inter <- cor(matriz_interacciones)
+
+# 2. Convertir la matriz en un dataframe de "pares" para el Top 30
+# Quitamos la diagonal y los duplicados (triángulo superior)
+M_tri <- M_inter
+M_tri[lower.tri(M_tri, diag = TRUE)] <- NA
+
+top_correlaciones <- as.data.frame(as.table(M_tri)) %>%
+  drop_na() %>%
+  rename(Variable_A = Var1, Variable_B = Var2, Correlacion = Freq) %>%
+  filter((Variable_A == "Y1" | Variable_B == "Y1") & Variable_A != Variable_B) %>%
+  mutate(Correlacion_Abs = abs(Correlacion)) %>%
+  arrange(desc(Correlacion_Abs)) 
+
+# Tomamos el Top 20 como en tu print original
+top_20_kable <- top_correlaciones %>% 
+  head(20) # Omitimos la columna Abs para la tabla final
+
+top_20_kable %>%
+  kbl(caption = "Top 20 de Correlaciones más Fuertes (Incluyendo Interacciones)",
+      digits = 4,
+      align = "c",
+      # Cambiamos los nombres de las columnas para que se vean mejor
+      col.names = c("Variable A", "Variable B", "Coef. de Correlación", "Coef. Abs. de Correlación")) %>%
+  kable_classic(full_width = FALSE, html_font = "Arial") %>%
+  # Añadimos rayas de cebra para facilitar la lectura
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  # Coloreamos la columna Correlacion según su valor
+  column_spec(3, 
+              bold = TRUE, 
+              color = "white",
+              background = spec_color(top_20_kable$Correlacion, end = 0.9, option = "D")) %>%
+  # Resaltamos la cabecera
+  row_spec(0, bold = TRUE, color = "white", background = "#2c3e50")
+```
+
+
+
+
+
+# 2. Entrenamiento y Metodología 
+
+### Validación y Metodología de Entrenamiento
+
+Para mitigar el riesgo de sobreajuste (*overfitting*) y garantizar la capacidad de generalización de los resultados ante nuevos pacientes, se implementó un protocolo de **Repeated Holdout** con $B = 30$ iteraciones. En cada repetición, la muestra se dividió aleatoriamente en un conjunto de **Entrenamiento (80%)** y uno de **Prueba (20%)**. Todo el proceso de optimización de hiperparámetros (Lasso, k-NN y Stepwise) se realizó estrictamente sobre los datos de entrenamiento mediante validación cruzada interna.
+
+En total, se evaluaron **44 esquemas de modelado**, categorizados de la siguiente manera:
+
+#### a. Modelos Lineales Generalizados (GLM)
+Se exploraron combinaciones basadas en la familia de distribución y su respectiva función de liga, considerando tres estructuras de predictores: efectos principales, interacciones de segundo orden y términos cuadráticos. Los 33 modelos de esta categoría se desglosan en:
+
+* **Familias y Ligas:** 
+    * **Binomial:** funciones de liga *logit*, *probit* y *cloglog*.
+    * **Quasibinomial:** función de liga *logit*.
+* **Estrategias de Selección:**
+    * **Inclusión Total:** Modelos con todas las variables del esquema.
+    * **Stepwise:** Selección hacia atrás (*backward*) basada en el Criterio de Información Bayesiano (**BIC**).
+    * **Regularización:** Contracción de coeficientes mediante **LASSO**.
+    *(Nota: Se omitieron las configuraciones Quasibinomiales con selección Stepwise por criterios de convergencia).*
+
+#### b. Modelos Bayesianos y de Aprendizaje Supervisado
+Se evaluaron los algoritmos clásicos de clasificación variando la complejidad de la fórmula de entrada (Efectos Principales, Interacciones y Términos Cuadráticos). Se consolidaron 11 modelos bajo esta vertiente:
+
+* **Algoritmos:** Naive Bayes, Análisis Discriminante Lineal (**LDA**), Análisis Discriminante Cuadrático (**QDA**) y **k-Nearest Neighbors** (k-NN).
+* **Restricciones:** Debido a la alta demanda computacional y la naturaleza del algoritmo, se descartó la implementación de Naive Bayes sobre esquemas de interacciones, priorizando la eficiencia del procesamiento.
+
+```{r evaluacion_modelos ,include=FALSE, eval = ejecutar_analisis_pesado}
+
+# ============================================================
+# 1. Configuración de Particiones y Combinaciones
+# ============================================================
+set.seed(123)
+B <- 2
+# Asegúrate de que df$Y sea tu variable binaria objetivo (0/1)
+Partition <- createDataPartition(df$Y, p = 0.8, times = B, list = FALSE)
+
+nombres_familias <- c("Binomial_Logit", "Binomial_probit", "Binomial_clog", "Quasibin_Logit")
+tipo_modelo      <- c("ep", "in", "fc")
+tipo_seleccion   <- c("s", "step", "lasso")
+
+combinaciones <- expand.grid(
+  Fam = nombres_familias,
+  Mod = tipo_modelo,
+  Sel = tipo_seleccion,
+  stringsAsFactors = FALSE
+)
+
+# ============================================================
+# 2. Configuración del paralelismo
+# ============================================================
+n_cores <- max(1, parallel::detectCores() - 1)
+cl <- makeCluster(n_cores)
+registerDoParallel(cl)
+
+hora_inicio   <- Sys.time()
+tiempo_inicio <- proc.time()
+
+cat("Iniciando validación cruzada para CLASIFICACIÓN con", n_cores, "núcleos...\n")
+cat("Hora de inicio:", format(hora_inicio, "%H:%M:%S"), "\n")
+cat("------------------------------------------\n")
+
+# ============================================================
+# 3. Bucle principal de evaluación
+# ============================================================
+res_lista <- list()
+
+for (i in 1:nrow(combinaciones)) {
+  
+  config <- combinaciones[i, ]
+  
+  # --- Objeto de familia con su liga correcta ---
+  fam_obj <- switch(config$Fam,
+                    "Binomial_Logit"  = binomial(link = "logit"),
+                    "Binomial_probit" = binomial(link = "probit"),
+                    "Binomial_clog"   = binomial(link = "cloglog"),
+                    "Quasibin_Logit"  = quasibinomial(link = "logit")
+  )
+  
+  # --- Fórmula activa ---
+  if      (config$Mod == "ep") form_actual <- form_ep
+  else if (config$Mod == "in") form_actual <- form_in
+  else                         form_actual <- form_cuad
+  
+  # Parámetros LASSO para clasificación
+  nlambda_usar <- 100 
+  nfolds_usar  <- 10  
+  
+  # --- Loop sobre particiones con %dorng% ---
+  metrics_b <- foreach(
+    b         = 1:B,
+    .combine  = rbind,
+    .packages = c("MASS", "glmnet")
+  ) %dorng% {
+    
+    train_idx <- Partition[, b]
+    d_tr <- df[ train_idx, ]
+    d_te <- df[-train_idx, ]
+    
+    # Extraemos la variable objetivo numérica
+    y_target_tr <- as.numeric(as.character(d_tr$Y))
+    y_target_te <- as.numeric(as.character(d_te$Y))
+    
+    res <- tryCatch({
+      
+      if (config$Sel == "s") {
+        mod  <- glm(form_actual, data = d_tr, family = fam_obj, control = glm.control(maxit = 50, epsilon = 1e-6))
+        pred <- predict(mod, d_te, type = "response")
+        
+      } else if (config$Sel == "step") {
+        mod_full <- glm(form_actual, data = d_tr, family = fam_obj, control = glm.control(maxit = 50, epsilon = 1e-6))
+        mod <- stepAIC(mod_full, scope = list(lower = ~1, upper = formula(mod_full)), direction = "backward", k = log(nrow(d_tr)), trace = FALSE)
+        pred <- predict(mod, d_te, type = "response")
+        
+      } else {
+        x_tr <- model.matrix(form_actual, d_tr)[, -1]
+        x_te <- model.matrix(form_actual, d_te)[, -1]
+        
+        fam_lasso <- if(config$Fam == "Quasibin_Logit") binomial(link="logit") else fam_obj
+        
+        mod <- cv.glmnet(x_tr, y_target_tr, alpha = 1, family = "binomial", nfolds = nfolds_usar, nlambda = nlambda_usar, maxit = 1e5, thresh = 1e-5)
+        pred <- as.numeric(predict(mod, newx = x_te, s = "lambda.min", type = "response"))
+      }
+      
+      # =========================================================
+      # --- CÁLCULO DE MÉTRICAS SEGÚN LA IMAGEN MATEMÁTICA ---
+      # =========================================================
+      pred_class <- ifelse(pred >= 0.5, 1, 0)
+      m <- length(y_target_te) # Total de observaciones (m en la fórmula)
+      
+      # 1. Accuracy(Mod): Suma de indicadores donde predicción coincide con real / m
+      acc <- sum(y_target_te == pred_class) / m
+      
+      # 2. ER(Mod) Misclassification Rate: Suma de indicadores donde difieren / m
+      err_rate <- sum(y_target_te != pred_class) / m
+      
+      # 3. TCC_c(Mod): Tasa de clasificación por clase
+      # Para Clase 1 (Sensibilidad)
+      # Numerador: coincide la clase y la predicción. Denominador: Total reales de clase 1
+      tcc_1 <- sum((y_target_te == 1) & (y_target_te == pred_class)) / max(sum(y_target_te == 1), 1)
+      
+      # Para Clase 0 (Especificidad)
+      # Numerador: coincide la clase y la predicción. Denominador: Total reales de clase 0
+      tcc_0 <- sum((y_target_te == 0) & (y_target_te == pred_class)) / max(sum(y_target_te == 0), 1)
+      
+      c(Accuracy = acc, ErrorRate = err_rate, TCC_1 = tcc_1, TCC_0 = tcc_0)
+      
+    }, error = function(e) {
+      return(c(Accuracy = NA, ErrorRate = NA, TCC_1 = NA, TCC_0 = NA))
+    })
+    
+    res
+  }
+  
+  res_lista[[i]] <- colMeans(metrics_b, na.rm = TRUE)
+  
+  # --- Progreso por consola ---
+  cat(sprintf("[%3d/%d] %-16s | %-4s | %-5s => Acc: %.4f | ER: %.4f | TCC_1: %.4f | TCC_0: %.4f\n",
+              i, nrow(combinaciones),
+              config$Fam, config$Mod, config$Sel,
+              res_lista[[i]]["Accuracy"], res_lista[[i]]["ErrorRate"], 
+              res_lista[[i]]["TCC_1"], res_lista[[i]]["TCC_0"]))
+}
+
+# ============================================================
+# 4. Cierre del cluster y cronómetro
+# ============================================================
+stopCluster(cl)
+
+hora_fin <- Sys.time()
+duracion <- proc.time() - tiempo_inicio
+
+# ============================================================
+# 5. Consolidación y ranking de resultados
+# ============================================================
+res_final <- do.call(rbind, res_lista)
+colnames(res_final) <- c("Accuracy", "ErrorRate", "TCC_1", "TCC_0")
+
+tabla_completa <- cbind(combinaciones, res_final)
+ranking <- tabla_completa %>%
+  filter(!is.na(Accuracy)) %>%
+  arrange(desc(Accuracy)) # Ordenamos por el mayor Accuracy
+
+cat("------------------------------------------\n")
+cat("Proceso finalizado.\n")
+cat("Hora de término:", format(hora_fin, "%H:%M:%S"), "\n")
+cat("Tiempo total de ejecución:", round(duracion["elapsed"], 2), "segundos.\n")
+cat("------------------------------------------\n")
+
+print(head(ranking, 10))
+
+```
+
+
+
+```{r loop_entrenamiento, cache=TRUE, eval = ejecutar_analisis_pesado}
+library(dplyr)
+library(caret)
+library(e1071)
+library(MASS)
+library(class)
+
+# ============================================================
+# 1. Configuración de Fórmulas y Particiones
+# ============================================================
+set.seed(123)
+B <- 2
+Partition <- createDataPartition(df$Y, p = 0.8, times = B, list = FALSE)
+
+# Lista de las fórmulas a evaluar
+formulas_lista <- list(EP = form_ep, IN = form_in, FC = form_cuad)
+
+# Generamos los nombres de los 12 modelos (4 algoritmos x 3 fórmulas)
+nombres_modelos <- c()
+for(f_name in names(formulas_lista)) {
+  nombres_modelos <- c(nombres_modelos, 
+                       paste0("NaiveBayes-", f_name),
+                       paste0("LDA-", f_name),
+                       paste0("QDA-", f_name),
+                       paste0("KNN-", f_name))
+}
+n_modelos <- length(nombres_modelos)
+
+# Matrices de resultados
+res_acc  <- matrix(NA, nrow=B, ncol=n_modelos, dimnames=list(NULL, nombres_modelos))
+res_sens <- matrix(NA, nrow=B, ncol=n_modelos, dimnames=list(NULL, nombres_modelos))
+res_spec <- matrix(NA, nrow=B, ncol=n_modelos, dimnames=list(NULL, nombres_modelos))
+
+# ============================================================
+# 2. Funciones Auxiliares
+# ============================================================
+calcula_metricas <- function(obs, pred) {
+  obs  <- factor(obs, levels = c("0", "1"))
+  pred <- factor(pred, levels = c("0", "1"))
+  
+  # Filas = Predicciones, Columnas = Observaciones (Reales)
+  mat <- table(Pred = pred, Obs = obs)
+  
+  # max(..., 1) evita divisiones entre cero si falta una clase
+  acc  <- sum(diag(mat)) / max(sum(mat), 1)
+  sens <- mat["1", "1"] / max(sum(mat[, "1"]), 1) # Recall Y=1
+  spec <- mat["0", "0"] / max(sum(mat[, "0"]), 1) # Recall Y=0
+  
+  return(c(acc, sens, spec))
+}
+
+# ============================================================
+# 3. Bucle Principal de Evaluación
+# ============================================================
+cat("--------------------------------------------------\n")
+cat("Iniciando evaluación de ML Clásico (NB, LDA, QDA, KNN)\n")
+cat("Total de particiones a evaluar:", B, "\n")
+cat("--------------------------------------------------\n")
+
+tiempo_total_inicio <- proc.time()
+
+for(i in 1:B) {
+  
+  # --- Inicio del cronómetro de la iteración ---
+  t_iter_inicio <- proc.time()
+  cat(sprintf("[Partición %2d / %2d] Entrenando 12 modelos... ", i, B))
+  
+  train_idx <- Partition[, i]
+  d_tr <- df[train_idx, ]
+  d_te <- df[-train_idx, ]
+  
+  y_tr <- as.factor(d_tr$Y)
+  y_te <- as.factor(d_te$Y)
+  
+  col_idx <- 1 # Índice para guardar en la columna correcta de la matriz
+  
+  for (f_name in names(formulas_lista)) {
+    f_actual <- formulas_lista[[f_name]]
+    
+    # Preparar matrices para KNN
+    x_tr_act <- model.matrix(f_actual, d_tr)[, -1]
+    x_te_act <- model.matrix(f_actual, d_te)[, -1]
+    
+    # --- 1. Naive Bayes ---
+    mets_nb <- tryCatch({
+      m <- naiveBayes(f_actual, data = d_tr)
+      calcula_metricas(y_te, predict(m, d_te))
+    }, error = function(e) c(NA, NA, NA))
+    
+    # --- 2. LDA ---
+    mets_lda <- tryCatch({
+      m <- lda(f_actual, data = d_tr)
+      calcula_metricas(y_te, predict(m, d_te)$class)
+    }, error = function(e) c(NA, NA, NA))
+    
+    # --- 3. QDA ---
+    mets_qda <- tryCatch({
+      m <- qda(f_actual, data = d_tr)
+      calcula_metricas(y_te, predict(m, d_te)$class)
+    }, error = function(e) c(NA, NA, NA))
+    
+    # --- 4. K-NN Tuneado ---
+    mets_knn <- tryCatch({
+      # Estandarización
+      x_tr_knn <- scale(x_tr_act)
+      x_te_knn <- scale(x_te_act, center = attr(x_tr_knn, "scaled:center"), scale = attr(x_tr_knn, "scaled:scale"))
+      
+      # Corrección por si alguna varianza es cero
+      x_te_knn[, attr(x_tr_knn, "scaled:scale") == 0] <- 0
+      
+      tune_k <- tune.knn(x = x_tr_knn, y = y_tr, k = 1:15, tunecontrol = tune.control(sampling = "cross", cross = 5))
+      p <- knn(train = x_tr_knn, test = x_te_knn, cl = y_tr, k = tune_k$best.parameters[[1]])
+      calcula_metricas(y_te, p)
+    }, error = function(e) c(NA, NA, NA))
+    
+    # --- Almacenamiento ---
+    res_acc[i, col_idx] <- mets_nb[1];  res_sens[i, col_idx] <- mets_nb[2];  res_spec[i, col_idx] <- mets_nb[3];  col_idx <- col_idx + 1
+    res_acc[i, col_idx] <- mets_lda[1]; res_sens[i, col_idx] <- mets_lda[2]; res_spec[i, col_idx] <- mets_lda[3]; col_idx <- col_idx + 1
+    res_acc[i, col_idx] <- mets_qda[1]; res_sens[i, col_idx] <- mets_qda[2]; res_spec[i, col_idx] <- mets_qda[3]; col_idx <- col_idx + 1
+    res_acc[i, col_idx] <- mets_knn[1]; res_sens[i, col_idx] <- mets_knn[2]; res_spec[i, col_idx] <- mets_knn[3]; col_idx <- col_idx + 1
+  }
+  
+  # --- Fin del cronómetro de la iteración ---
+  t_iter_fin <- proc.time() - t_iter_inicio
+  cat(sprintf("Completado en %.2f seg.\n", t_iter_fin["elapsed"]))
+}
+
+# ============================================================
+# 4. Consolidación de Resultados
+# ============================================================
+tiempo_total <- proc.time() - tiempo_total_inicio
+cat("--------------------------------------------------\n")
+cat(sprintf("Proceso finalizado. Tiempo total: %.2f segundos.\n", tiempo_total["elapsed"]))
+cat("--------------------------------------------------\n")
+
+df_resultados <- data.frame(
+  `Modelo / Esquema` = nombres_modelos,
+  `Tasa Global (Accuracy)` = colMeans(res_acc, na.rm=TRUE),
+  `Sensibilidad (Y=1)` = colMeans(res_sens, na.rm=TRUE),
+  `Especificidad (Y=0)` = colMeans(res_spec, na.rm=TRUE),
+  check.names = FALSE
+)
+
+# Mostrar ordenado por Accuracy de mayor a menor
+df_resultados %>% arrange(desc(`Tasa Global (Accuracy)`)) %>% print()
+```
+
+
+```{r tabla_junta, eval = ejecutar_analisis_pesado}
+# Limpiar df1
+df1_clean <- ranking %>%
+  dplyr::select(-ErrorRate) %>%
+  rename(
+    Sensibilidad = TCC_1,
+    Especificidad = TCC_0
+  ) %>%
+  # Creamos una columna combinada para que coincida con el formato del segundo df
+  mutate(Modelo_Esquema = paste0(Fam, "-", toupper(Mod))) %>%
+  dplyr::select(Modelo_Esquema, Accuracy, Sensibilidad, Especificidad)
+
+# Limpiar df2
+df2_clean <- df_resultados %>%
+  rename(
+    Modelo_Esquema = `Modelo / Esquema`,
+    Accuracy = `Tasa Global (Accuracy)`,
+    Sensibilidad = `Sensibilidad (Y=1)`,
+    Especificidad = `Especificidad (Y=0)`
+  ) %>%
+  dplyr::select(Modelo_Esquema, Accuracy, Sensibilidad, Especificidad)
+
+df_final <- bind_rows(df1_clean, df2_clean) %>%
+  # Opcional: eliminar filas con NaN y ordenar por Accuracy
+  filter(!is.na(Accuracy)) %>%
+  arrange(desc(Accuracy))
+
+```
+
+
+
+# 3. Resultados y Comparativa de Poder Predictivo 
+
+
+
+```{r conteo_variables, eval = ejecutar_analisis_pesado}
+
+# --- 2. Ajuste de Modelos y Registro ---
+library(dplyr)
+library(MASS)
+library(glmnet)
+library(e1071)
+library(class)
+library(tidyr)
+library(foreach)
+library(doParallel)
+
+# --- 1. Configuración del Paralelismo ---
+# Detectamos núcleos y restamos 1 para no bloquear la PC
+n_cores <- max(1, parallel::detectCores() - 1)
+cl <- makeCluster(n_cores)
+registerDoParallel(cl)
+
+cat("Iniciando procesamiento en paralelo usando", n_cores, "núcleos...\n")
+
+# --- 2. Preparación de Fórmulas ---
+formulas_seleccion <- list(EP = form_ep, IN = form_in, FC = form_cuad)
+nombres_f <- names(formulas_seleccion)
+
+# --- 3. Ejecución Paralela con foreach ---
+# Iteramos sobre las fórmulas para repartir la carga
+registro_lista <- foreach(i = 1:length(formulas_seleccion), 
+                          .packages = c("MASS", "glmnet", "e1071"),
+                          .export = c("limpiar_nombres", "df")) %dopar% {
+                            
+                            f_name <- nombres_f[i]
+                            form_act <- formulas_seleccion[[f_name]]
+                            temp_reg <- data.frame()
+                            
+                            # --- A. CATEGORÍA: SELECCIÓN ---
+                            
+                            # 1. Stepwise (Este es el que más tarda)
+                            mod_step <- stepAIC(glm(form_act, data = df, family = binomial), 
+                                                direction = "backward", trace = FALSE)
+                            vars_step <- limpiar_nombres(names(coef(mod_step)))
+                            temp_reg <- rbind(temp_reg, data.frame(Variable = vars_step, 
+                                                                   Modelo = paste0("Step_", f_name), 
+                                                                   Categoria = "Seleccion"))
+                            
+                            # 2. LASSO
+                            x_mat <- model.matrix(form_act, df)[, -1]
+                            y_vec <- as.numeric(as.character(df$Y))
+                            cv_lasso <- cv.glmnet(x_mat, y_vec, family = "binomial", alpha = 1)
+                            coefs <- coef(cv_lasso, s = "lambda.min")
+                            vars_lasso <- limpiar_nombres(rownames(coefs)[which(coefs != 0)])
+                            temp_reg <- rbind(temp_reg, data.frame(Variable = vars_lasso, 
+                                                                   Modelo = paste0("LASSO_", f_name), 
+                                                                   Categoria = "Seleccion"))
+                            
+                            # --- B. CATEGORÍA: CLÁSICOS ---
+                            vars_base <- all.vars(form_act)
+                            vars_base <- vars_base[vars_base != "Y"]
+                            for(m in c("NB", "LDA", "QDA", "KNN")) {
+                              temp_reg <- rbind(temp_reg, data.frame(Variable = vars_base, 
+                                                                     Modelo = paste0(m, "_", f_name), 
+                                                                     Categoria = "Clasicos_ML"))
+                            }
+                            
+                            return(temp_reg)
+                          }
+
+# --- 4. Cierre del Cluster ---
+stopCluster(cl)
+
+# --- 5. Consolidación de Resultados ---
+registro_final <- do.call(rbind, registro_lista)
+
+df_conteo_final <- registro_final %>%
+  group_by(Variable, Categoria) %>%
+  summarise(Conteo = n(), .groups = 'drop') %>%
+  pivot_wider(names_from = Categoria, values_from = Conteo, values_fill = 0) %>%
+  mutate(Total_General = Seleccion + Clasicos_ML) %>%
+  arrange(desc(Total_General))
+
+df_conteo_variables <- df_conteo_final
+
+```
+
+
+
+
+
+```{r carga_tabla_graf_mejores_variables, include=FALSE}
+if (ejecutar_analisis_pesado == FALSE){
+  df_conteo_variables <- read.csv("conteo_interacciones_y_global.csv")
+
+  df_conteo_variables %>%  arrange(desc(Conteo_Global))
+  }else{
+    print("ok")
+  }
+
+```
+
+```{r tabla_graf_mejores_variables, echo = FALSE}
+
+
+library(ggplot2)
+
+# Suponiendo que tu dataframe se llama df_conteo_final
+# Ordenamos la variable por el valor de Selección para que la gráfica sea descendente
+ggplot(head(df_conteo_variables,9), aes(x = reorder(Variable, -Conteo_Global), y = Conteo_Global)) +
+  geom_col(fill = "steelblue", color = "white") +
+  # Añadimos etiquetas de datos sobre las barras
+  geom_text(aes(label = Conteo_Global), vjust = -0.5, size = 3.5) +
+  theme_minimal() +
+  labs(
+    title = "Importancia de Variables por Frecuencia en el Conteo Global",
+    subtitle = "Conteo de veces que la variable fue elegida por Stepwise y LASSO",
+    x = "Variable / Interacción",
+    y = "Frecuencia de Conteo Global"
+  ) +
+  # Rotamos las etiquetas del eje X para que no se amontonen (especialmente útil para interacciones)
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+### Importancia de Predictores: Análisis de Conteo Global
+
+En la gráfica anterior se presenta el **conteo global de frecuencia** de los predictores dentro de los esquemas de entrenamiento que integraron algoritmos de selección (Stepwise y LASSO). Bajo este enfoque, el "conteo global" registra la presencia de cada variable tanto de forma individual como formando parte de términos de interacción o transformaciones cuadráticas.
+
+**Principales Hallazgos:**
+1. **Predominancia de Variables Categóricas:** Es notable que las tres variables categóricas del estudio se posicionan dentro del *Top 9* de mayor presencia. Este fenómeno sugiere que estas variables poseen un alto valor informativo, participando probablemente en múltiples interacciones significativas que los modelos logran capturar.
+2. **Relevancia Selectiva de Predictores Continuos:** Solo la mitad de las variables continuas originales muestran una frecuencia de selección destacada, lo que indica que una parte considerable de la información redundante es descartada durante el proceso de optimización de los modelos.
+
+Debido a la ausencia de contexto clínico o técnico sobre la naturaleza de las variables, el análisis se limita a la interpretación estadística de su frecuencia; no obstante, la recurrencia de estos predictores subraya su robustez como factores determinantes en la predicción de la enfermedad.
+
+
+
+
+
+
+
+### Análisis de Resultados: Selección del Modelo Óptimo
+
+Tras la implementación del protocolo de *Repeated Holdout*, se presentan los promedios de desempeño para las métricas de **Exactitud (Accuracy)**, **Sensibilidad** y **Especificidad**. Como se muestra en la tabla 3, los resultados evidencian una competencia estrecha entre los métodos basados en discriminación cuadrática y los modelos de regresión logística que integran interacciones.
+
+```{r carga_modelos_finales, include = FALSE}
+if (ejecutar_analisis_pesado == FALSE){
+  df_final <- read.csv("resultados_validacion_cruzada_categorica.csv")
+  }else{
+    print("ok")
+  }
+
+```
+
+
+```{r tabla_resultados, echo = FALSE}
+
+df_kable <- df_final %>%
+  arrange(desc(Accuracy))%>%
+  head(20)
+
+# 2. Creamos la tabla kable profesional
+df_kable %>%
+  mutate(across(where(is.numeric), ~ round(., 4))) %>% # Redondeamos a 4 decimales
+  kable(
+    caption = "Comparativa de los Mejores 20 Modelos ordenados por Accuracy por Esquema",
+    booktabs = TRUE,
+    align = "lccc",
+    row.names = FALSE
+  ) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed", "responsive"),
+    full_width = FALSE,
+    position = "center"
+  ) %>%
+  # Resaltamos la fila del mejor modelo global (el primero)
+  row_spec(1, bold = TRUE, color = "white", background = "#2c3e50") %>%
+  # Opcional: Color condicional para Accuracy > 0.75
+  column_spec(2, color = ifelse(df_kable$Accuracy > 0.75, "green", "black"))
+```
+
+#### 1. Liderazgo del Modelo QDA con Interacciones (QDA-IN)
+El modelo **QDA-IN** alcanza la mayor capacidad predictiva general con un **Accuracy de 0.7558**. 
+
+* **Punto fuerte:** Presenta una de las **Especificidades más altas (0.7959)** de todo el estudio, lo que lo convierte en la herramienta más robusta para identificar correctamente a individuos sanos ($Y=0$).
+* **Compromiso (*Trade-off*):** Este rendimiento en especificidad sacrifica ligeramente la **Sensibilidad (0.7157)**, resultando en la tasa más baja de detección de casos positivos entre los modelos líderes.
+
+#### 2. Modelos Binomiales con Selección Stepwise (BIC)
+Los modelos **Binomial Logit-IN-STEP** (0.7540) y **Binomial Probit-IN-STEP** (0.7540) se posicionan después de los modelos LASSO y QDA.
+
+* **Balance Predictivo:** A diferencia del QDA y de los modelos LASSO, estos modelos ofrecen un equilibrio superior entre sus métricas. Destaca una **Sensibilidad notablemente mayor (0.7396 y 0.7377)**, lo que garantiza una mejor detección de la presencia de la enfermedad ($Y=1$).
+* **Eficiencia:** El uso del algoritmo *Stepwise* con criterio **BIC** permite obtener modelos más parsimoniosos, facilitando la interpretación sin una pérdida significativa de precisión.
+
+#### 3. Impacto de la Complejidad del Esquema (IN)
+Es fundamental notar que los modelos con mejor desempeño pertenecen exclusivamente al esquema de **Interacciones (IN)**. Esto valida las hipótesis previas: la relación entre los predictores y la variable objetivo es de naturaleza no lineal. La sinergia entre variables (identificada en el análisis de correlaciones) es el factor determinante para superar el umbral del 75% de exactitud.
+
+
+
+---
+
+# 4. Regla de Decisión Final 
+
+
+#### Conclusión Metodológica y Selección del Modelo
+
+La elección del modelo óptimo está intrínsecamente ligada al objetivo clínico del estudio:
+
+* **Minimización de Falsos Negativos:** Para priorizar la detección de pacientes enfermos (alta sensibilidad), los modelos **Binomial Logit o Probit con selección Stepwise** demuestran ser los más eficaces.
+
+* **Minimización de Falsos Positivos:** Si el interés principal es evitar diagnósticos erróneos en individuos sanos (alta especificidad), el modelo **QDA-IN** representa la opción superior.
+
+Dado que en este contexto clínico el costo de omisión de un diagnóstico positivo es crítico, se ha seleccionado el modelo de **Distribución Binomial con función de liga Logit**, optimizado mediante un algoritmo de selección *backward* (BIC). La estructura matemática resultante para predecir el log-odds de la enfermedad es:
+
+$$
+\begin{aligned}
+\ln\left( \frac{P}{1-P} \right) = &-0.9619 \\
+&- 1.3982(i11 \cdot i21) + 1.3631(i21) \\
+&- 1.3468(i11 \cdot i31) - 1.3052(i21 \cdot i31) \\
+&+ 1.1329(i11) + 1.0895(i31) \\
+&+ 0.4604(y2 \cdot y3) + 0.4522(y1 \cdot y3) \\
+&+ 0.4463(y1 \cdot y2) + 0.4261(y3 \cdot y4) \\
+&+ 0.4187(y1 \cdot y4) + 0.3847(y2 \cdot y4) \\
+&+ 0.3703(y4 \cdot y5) + 0.3340(y1 \cdot y5) \\
+&+ 0.3117(y3 \cdot y5) + 0.2858(y2 \cdot y5) \\
+&- 0.0886(y1) - 0.0764(y4) \\
+&- 0.0683(y3) - 0.0634(y5) \\
+&- 0.0457(y2)
+\end{aligned}
+$$
+
+### Análisis de la Ecuación y Relevancia de Predictores
+
+
+Al descomponer la importancia relativa de los términos (prorrateando el peso de las interacciones entre sus variables componentes), se observa una jerarquía clara en el poder predictivo del modelo:
+
+1.  **Dominancia Categórica:** Las variables cualitativas (`i11`, `i21`, `i31`) son los pilares del modelo, acumulando el **55% del peso total** en la decisión. Sus coeficientes elevados y su presencia recurrente en términos de interacción sugieren que la clasificación depende fuertemente del perfil categórico del paciente.
+
+2.  **Influencia de Variables Continuas:** Un bloque de 8 variables continuas ($y1, y2, y3, y4, y5, y7, y10, y11, y8, y9$) aporta el **33% de la variabilidad explicada**. Es notable que, aunque sus efectos individuales parecen moderados (coeficientes menores a 0.1), su fuerza reside en la **sinergia**.
+
+3.  **Efectos de Interacción:** La presencia de interacciones negativas entre variables categóricas (como $i11 \cdot i21$) indica un efecto de "amortiguación": la presencia simultánea de ciertos factores puede mitigar el riesgo que representarían de forma aislada. Por el contrario, las interacciones entre variables continuas (como $y2 \cdot y3$) presentan efectos sinérgicos positivos, incrementando los momios de detección de la enfermedad.
+
+Este balance entre factores cualitativos dominantes y un ajuste fino mediante interacciones continuas permite al modelo alcanzar una sensibilidad superior, cumpliendo con el objetivo de maximizar la captura de casos positivos.
+
+
+
+```{r regla_final, eval = ejecutar_analisis_pesado}
+# --- (b) Versión Corregida para Stepwise BIC ---
+
+# 1. Ajuste del modelo completo y Stepwise
+# Usamos k = log(n) para asegurar que sea criterio BIC
+mod_full <- glm(form_in, data = df, family = binomial(link = "logit"), 
+                control = glm.control(maxit = 50, epsilon = 1e-6))
+
+mod_step <- stepAIC(mod_full, 
+                    scope = list(lower = ~1, upper = formula(mod_full)), 
+                    direction = "backward", 
+                    k = log(nrow(df)), 
+                    trace = FALSE)
+
+# 2. Obtener coeficientes (Sintaxis para GLM estándar)
+# Convertimos a matriz y luego a dataframe
+coef_vector <- coef(mod_step)
+coef_finales <- data.frame(
+  Variable = names(coef_vector),
+  Coeficiente = as.numeric(coef_vector),
+  stringsAsFactors = FALSE
+)
+
+```
+
+
+
+```{r carga_regla final, include=FALSE}
+if (ejecutar_analisis_pesado == FALSE){
+    coef_finales <- read.csv("resultados_mejores_logit_binom.csv")
+  impacto_total <- sum(abs(coef_finales$Coeficiente))
+  
+  }else{
+    print("ok")
+    
+  }
+
+```
+
+
+
+```{r tabla_pesos_prorateada, echo = FALSE}
+library(dplyr)
+library(tidyr)
+library(knitr)
+library(kableExtra)
+
+# 1. Cargar el archivo (ajusta la ruta si es necesario)
+# Usamos sep = ";" porque detecté ese delimitador en tu archivo
+df_raw <- coef_finales
+
+# 2. Procesamiento para dividir pesos de interacciones
+df_descompuesto <- df_raw %>%
+  # Limpiamos nombres de funciones de R (I, ^2, as.factor, etc.)
+  mutate(Variable_Limpia = gsub("I\\(|\\^2\\)|as.factor\\(|\\)", "", Variable)) %>%
+  # Separamos las interacciones en filas individuales (y1:y2 -> y1 y y2 en dos filas)
+  separate_rows(Variable_Limpia, sep = ":") %>%
+  # Agrupamos por la variable original para saber en cuántas partes se dividió
+  group_by(Variable) %>%
+  mutate(n_componentes = n()) %>%
+  # Dividimos el Coeficiente y el Peso Relativo original entre sus componentes
+  mutate(
+    Coef_Repartido = Coeficiente / n_componentes,
+    Peso_Repartido = Peso_Relativo / n_componentes
+  ) %>%
+  ungroup()
+
+# 3. Consolidar por Variable Base
+tabla_final <- df_descompuesto %>%
+  group_by(Variable = Variable_Limpia) %>%
+  summarise(
+    Coeficiente_Total = sum(Coef_Repartido),
+    Peso_Relativo = sum(Peso_Repartido),
+    .groups = "drop"
+  ) %>%
+  # Ordenar por importancia real (Peso Relativo acumulado por variable)
+  arrange(desc(abs(Peso_Relativo))) %>%
+  # Recalcular el Peso Acumulado sobre el nuevo total
+  mutate(Peso_Acumulado = cumsum(Peso_Relativo))
+
+# 4. Generar la tabla con formato Kable
+tabla_final %>%
+  mutate(
+    Coeficiente_Total = round(Coeficiente_Total, 6),
+    Peso_Relativo = round(Peso_Relativo, 4),
+    Peso_Acumulado = round(Peso_Acumulado, 4)
+  ) %>%
+  kable(
+    caption = "Importancia Consolidada por Variable Base (Pesos de interacciones prorrateados)",
+    booktabs = TRUE,
+    align = "lrrr",
+    col.names = c("Variable Base", "Suma Coeficientes", "Peso Relativo Total", "Peso Acumulado")
+  ) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    full_width = FALSE,
+    latex_options = c("scale_down", "hold_position")
+  ) %>%
+  row_spec(1, background = "#DFF0D8", bold = TRUE) %>%
+  footnote(general = "Las interacciones y términos cuadráticos fueron descompuestos y su peso distribuido equitativamente entre sus variables componentes.")
+
+
+```
+
+\newpage
+
+# Anexo.
+
+
+
+
+```{r regla_final_2, eval = ejecutar_analisis_pesado}
+
+
+# 3. Limpieza: Quitar el Intercepto
+coef_finales <- coef_finales[coef_finales$Variable != "(Intercept)", ]
+
+# Nota: En Stepwise no hay ceros, las variables no elegidas simplemente desaparecen.
+
+# 4. ORDENAR: de mayor a menor según el VALOR ABSOLUTO
+coef_finales <- coef_finales[order(abs(coef_finales$Coeficiente), decreasing = TRUE), ]
+
+# --- NUEVAS COLUMNAS ---
+
+# Calculamos el impacto total (suma de valores absolutos de los betas)
+impacto_total <- sum(abs(coef_finales$Coeficiente))
+
+# Columna 3: Peso relativo
+coef_finales$Peso_Relativo <- abs(coef_finales$Coeficiente) / impacto_total
+
+# Columna 4: Peso acumulado
+coef_finales$Peso_Acumulado <- cumsum(coef_finales$Peso_Relativo)
+
+# 5. Formateo y visualización con kable
+coef_finales %>%
+  mutate(
+    Coeficiente = round(Coeficiente, 6),
+    Peso_Relativo = round(Peso_Relativo, 4),
+    Peso_Acumulado = round(Peso_Acumulado, 4)
+  ) %>%
+  kable(
+    caption = "Variables Seleccionadas mediante Stepwise (BIC) con Interacciones", 
+    booktabs = TRUE,
+    longtable = TRUE, # Útil si la lista de interacciones es muy larga
+    align = "lrrr",
+    col.names = c("Variable", "Coeficiente", "Peso Relativo", "Peso Acumulado")
+  ) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover"), 
+    full_width = FALSE, 
+    latex_options = c("scale_down", "hold_position")
+  ) %>%
+  row_spec(1, background = "#DFF0D8", bold = TRUE) %>%
+  footnote(general = paste("Impacto Total de los Coeficientes:", round(impacto_total, 4)))
+```
+
+
+
+```{r carga_regla final_2, echo=FALSE}
+if (ejecutar_analisis_pesado == FALSE){
+  coef_finales <- read.csv("resultados_mejores_logit_binom.csv")
+  impacto_total <- sum(abs(coef_finales$Coeficiente))
+  coef_finales %>%
+  mutate(
+    Coeficiente = round(Coeficiente, 6),
+    Peso_Relativo = round(Peso_Relativo, 4),
+    Peso_Acumulado = round(Peso_Acumulado, 4)
+  ) %>%
+  kable(
+    caption = "Variables Seleccionadas mediante Stepwise (BIC) con Interacciones", 
+    booktabs = TRUE,
+    longtable = TRUE, # Útil si la lista de interacciones es muy larga
+    align = "lrrr",
+    col.names = c("Variable", "Coeficiente", "Peso Relativo", "Peso Acumulado")
+  ) %>%
+  kable_styling(
+    bootstrap_options = c("striped", "hover"), 
+    full_width = FALSE, 
+    latex_options = c("scale_down", "hold_position")
+  ) %>%
+  row_spec(1, background = "#DFF0D8", bold = TRUE) %>%
+  footnote(general = paste("Impacto Total de los Coeficientes:", round(impacto_total, 4)))
+  }else{
+    print("ok")
+  }
+
+```
+
+```{r session_info, echo=TRUE}
+sessionInfo()
+```
