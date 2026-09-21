@@ -5,20 +5,20 @@ Comparative analysis of classical supervised classification models applied to a 
 ## What this project does
 
 - Loads and preprocesses a clinical dataset with 12 continuous and 3 binary predictors
-- Applies and compares 6 classification approaches across two validation schemes (IN-sample and OUT-of-sample)
+- Compares 44 model specifications (binomial GLMs with logit, probit and cloglog links, LDA, QDA, KNN, Naive Bayes) across three formula schemes: main effects (EP), interactions (IN) and a full formula with squared terms (FC)
 - Selects relevant variables through Lasso penalization and interaction screening
-- Evaluates models by Accuracy, Sensitivity, and Specificity via cross-validation
+- Evaluates models by Accuracy, Sensitivity, and Specificity on held-out data (2 stratified 80/20 splits; 10-fold CV is used only to tune the Lasso penalty)
 - Identifies the final model and quantifies the relative impact of each predictor
 
 ## Techniques used
 
-- Logistic regression (Binomial — logit and probit links)
+- Binomial regression (logit, probit and complementary log-log links; quasi-binomial variant)
 - Linear Discriminant Analysis (LDA)
 - Quadratic Discriminant Analysis (QDA)
 - K-Nearest Neighbors (KNN)
-- Support Vector Machine (SVM)
+- Naive Bayes
 - Lasso variable selection — `glmnet`
-- K-fold cross-validation — `caret`
+- Stratified hold-out partitions — `caret::createDataPartition`; 10-fold CV for the Lasso penalty — `glmnet`
 - Interaction screening
 
 ## Stack
@@ -38,8 +38,8 @@ All files are in the `data/` folder.
 
 ## Key results
 
-- **QDA (in-sample)** achieved the highest accuracy: 75.6% (Sensitivity 71.6%, Specificity 79.6%)
-- **Binomial probit + Lasso** was the best out-of-sample model: 75.5% accuracy with better generalization
+- **QDA with interaction terms (QDA-IN)** achieved the highest held-out accuracy: 75.6% (Sensitivity 71.6%, Specificity 79.6%)
+- **Binomial probit + Lasso (interactions)** was close behind at 75.5%. The top 5 models are within 0.2 percentage points, which is within sampling noise for 2 random splits, so their ranking should not be over-interpreted
 - Top predictors: `i2` interactions and `y1`, consistently selected across all methods
 
 ## How to run
@@ -65,6 +65,10 @@ Platform: x86_64-w64-mingw32/x64 (Windows 10)
 Key packages: `glmnet 4.1-10` · `caret` · `MASS 7.3-65` · `e1071` · `class 7.3-23`
 
 Full session info is included at the end of the compiled document.
+
+## Language
+
+The analysis report (Rmd / notebook text) is written in Spanish; this README is in English.
 
 ## Authors
 
